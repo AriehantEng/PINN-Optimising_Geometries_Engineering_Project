@@ -209,9 +209,61 @@ def test_autodiff_matches_central_differences(overrides):
 
 
 @pytest.mark.parametrize("overrides", FORMULATIONS[:4], ids=FORMULATION_IDS[:4])
+def test_developing_flow_derivatives_match_central_differences(overrides):
+    """SPEC test 5 on the second copy of the derivative engine.
+
+    developing_flow/pinn.py carries its own batched derivatives, and Network 1
+    and every bifurcation network use that copy, not src/physics. It takes
+    velocity-pressure fields only (its bundle is u, v, p), so psi-omega is not
+    run here. Same points, stencils and tolerance as the test above.
+    """
+    from developing_flow import pinn
+
+    config = _base_config(**overrides)
+    params, model = build_model(config, jax.random.PRNGKey(config.seed))
+    point_fn = jax.jit(lambda xy: model.field(params, xy))
+
+    channel = Channel(config.domain.length)
+    points = np.array(sample_interior(jax.random.PRNGKey(11), channel, 128))
+    points[:, 0] = np.clip(points[:, 0], 0.05, config.domain.length - 0.05)
+    points[:, 1] = np.clip(points[:, 1], -0.95, 0.95)
+
+    d = pinn.batched_derivatives(point_fn, jnp.asarray(points))
+    for index, name in enumerate(("u", "v", "p")):
+        for axis, axis_name in ((0, "x"), (1, "y")):
+            fd = _central_difference(point_fn, points, axis, H_FIRST)[:, index]
+            np.testing.assert_allclose(
+                np.asarray(getattr(d, f"{name}_{axis_name}")), fd, rtol=0.0, atol=FD_ATOL,
+                err_msg=f"d{name}/d{axis_name} disagrees with central differences",
+            )
+    for index, name in enumerate(("u", "v")):          # the bundle's second derivatives
+        for axis, axis_name in ((0, "x"), (1, "y")):
+            fd = _central_second_difference(point_fn, points, axis, H_SECOND)[:, index]
+            np.testing.assert_allclose(
+                np.asarray(getattr(d, f"{name}_{axis_name}{axis_name}")), fd, rtol=0.0,
+                atol=FD_ATOL, err_msg=f"d2{name}/d{axis_name}2 disagrees with central differences",
+            )
+
+
+def _residual_implementation(name):
+    """(derivative engine, residual operator, bundle type) for each copy."""
+    if name == "src":
+        return (batched_field_derivatives,
+                lambda d, re, scaling: residuals.navier_stokes(d, re, scaling),
+                residuals.Derivatives)
+    from developing_flow import pinn
+
+    return (pinn.batched_derivatives,
+            lambda d, re, scaling: (pinn.momentum_x(d, re, scaling),
+                                    pinn.momentum_y(d, re, scaling), pinn.continuity(d)),
+            pinn.Derivatives)
+
+
+@pytest.mark.parametrize("overrides", FORMULATIONS[:4], ids=FORMULATION_IDS[:4])
 @pytest.mark.parametrize("pressure_scaling", ["viscous", "inertial"])
+@pytest.mark.parametrize("implementation", ["src", "developing_flow"])
 def test_residual_from_finite_differences_matches_autodiff_residual(
-    overrides, pressure_scaling
+    implementation, overrides, pressure_scaling
 ):
     """The assembled residual, not just the individual derivatives.
 
@@ -227,7 +279,8 @@ def test_residual_from_finite_differences_matches_autodiff_residual(
     points[:, 0] = np.clip(points[:, 0], 0.05, config.domain.length - 0.05)
     points[:, 1] = np.clip(points[:, 1], -0.95, 0.95)
 
-    d_auto = batched_field_derivatives(point_fn, jnp.asarray(points))
+    derivatives, operator, bundle = _residual_implementation(implementation)
+    d_auto = derivatives(point_fn, jnp.asarray(points))
 
     values = np.asarray(jax.vmap(point_fn)(jnp.asarray(points)))
     first = {
@@ -237,7 +290,7 @@ def test_residual_from_finite_differences_matches_autodiff_residual(
         axis: _central_second_difference(point_fn, points, axis, H_SECOND)
         for axis in (0, 1)
     }
-    d_fd = residuals.Derivatives(
+    d_fd = bundle(
         u=values[:, 0], v=values[:, 1], p=values[:, 2],
         u_x=first[0][:, 0], u_y=first[1][:, 0],
         v_x=first[0][:, 1], v_y=first[1][:, 1],
@@ -248,8 +301,8 @@ def test_residual_from_finite_differences_matches_autodiff_residual(
 
     reynolds = config.physics.reynolds
     for auto, fd in zip(
-        residuals.navier_stokes(d_auto, reynolds, pressure_scaling),
-        residuals.navier_stokes(d_fd, reynolds, pressure_scaling),
+        operator(d_auto, reynolds, pressure_scaling),
+        operator(d_fd, reynolds, pressure_scaling),
     ):
         np.testing.assert_allclose(np.asarray(auto), np.asarray(fd), rtol=0.0, atol=FD_ATOL)
 

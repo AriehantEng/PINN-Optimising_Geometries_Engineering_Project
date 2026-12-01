@@ -19,6 +19,7 @@ absence of detection.
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from typing import Callable
 
@@ -228,6 +229,11 @@ def degenerate_targets(config, checks=DEFAULT_CHECKS, seed=0):
         try:
             if check.passes(config, model, zeroed):
                 degenerate.append(check.name)
-        except Exception:  # a check that cannot even run is not degenerate
-            continue
+        except Exception as error:  # noqa: BLE001 - reported, not swallowed
+            # A check that cannot run on the zeroed network is not counted as
+            # degenerate, but a crash may as well be a bug in the check as a
+            # property of the ansatz, so it is reported rather than skipped.
+            warnings.warn(f"degenerate_targets: check {check.name!r} raised {error!r} on the "
+                          "zeroed network; it is not counted as degenerate", RuntimeWarning,
+                          stacklevel=2)
     return degenerate

@@ -9,6 +9,7 @@ deterministic implementation.
 from __future__ import annotations
 
 import time
+import warnings
 from pathlib import Path
 from dataclasses import dataclass, field
 from typing import Any
@@ -91,6 +92,33 @@ def _make_drift_probe(config, model):
     return probe
 
 
+def write_checkpoint(checkpoint_path, params, label) -> bool:
+    """Write the parameters to `checkpoint_path`; True when written.
+
+    A failed write does not stop training (the run's result is written at the
+    end regardless), but it is never silent: it warns, naming the path and the
+    error, because a run that is not checkpointing loses everything since the
+    last good checkpoint if the machine stops.
+    """
+    try:
+        from jax.flatten_util import ravel_pytree
+
+        flat, _ = ravel_pytree(params)
+        path = Path(checkpoint_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Write beside the target then rename: a machine that dies during
+        # the write must not leave a truncated checkpoint behind.
+        temporary = path.with_suffix(".tmp.npz")
+        np.savez_compressed(temporary, flat=np.asarray(flat, dtype=np.float64),
+                            label=np.asarray(label))
+        temporary.replace(path)
+        return True
+    except Exception as error:  # noqa: BLE001 - a failed checkpoint must not kill training
+        warnings.warn(f"checkpoint not written to {checkpoint_path} at {label}: {error!r}; "
+                      "training continues without it", RuntimeWarning, stacklevel=2)
+        return False
+
+
 @dataclass
 class TrainingResult:
     params: Any
@@ -112,22 +140,8 @@ def train(config: Config, *, verbose: bool = True, checkpoint_path=None) -> Trai
     channel = Channel(config.domain.length)
 
     def save_checkpoint(p, label):
-        if checkpoint_path is None:
-            return
-        try:
-            from jax.flatten_util import ravel_pytree
-
-            flat, _ = ravel_pytree(p)
-            path = Path(checkpoint_path)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            # Write beside the target then rename: a machine that dies during
-            # the write must not leave a truncated checkpoint behind.
-            temporary = path.with_suffix(".tmp.npz")
-            np.savez_compressed(temporary, flat=np.asarray(flat, dtype=np.float64),
-                                label=np.asarray(label))
-            temporary.replace(path)
-        except Exception:  # noqa: BLE001 - a failed checkpoint must not kill training
-            pass
+        if checkpoint_path is not None:
+            write_checkpoint(checkpoint_path, p, label)
 
     model_key = jax.random.PRNGKey(config.seed)
     params, model = build_model(config, model_key)

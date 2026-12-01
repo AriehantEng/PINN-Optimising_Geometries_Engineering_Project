@@ -38,8 +38,28 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from developing_flow import pinn
 from src.physics import residuals
 from src.physics.derivatives import batched_field_derivatives
+
+
+def _src_residuals(d, reynolds, pressure_scaling):
+    return residuals.navier_stokes(d, reynolds, pressure_scaling)
+
+
+def _developing_flow_residuals(d, reynolds, pressure_scaling):
+    return (pinn.momentum_x(d, reynolds, pressure_scaling),
+            pinn.momentum_y(d, reynolds, pressure_scaling), pinn.continuity(d))
+
+
+#: The derivative engine and the residual operator exist twice: in src/physics
+#: (Phase 1) and in developing_flow/pinn.py, which Network 1 and every
+#: bifurcation network use. Both copies are held to this test, with the same
+#: hand-derived forcing and the same tolerance.
+IMPLEMENTATIONS = {
+    "src": (batched_field_derivatives, _src_residuals, residuals),
+    "developing_flow": (pinn.batched_derivatives, _developing_flow_residuals, pinn),
+}
 
 A, B, C = 1.3, 0.7, 0.9
 
@@ -86,15 +106,17 @@ def expected_forcing(x, y, reynolds, pressure_scaling):
 
 @pytest.mark.parametrize("reynolds", [1.0, 10.0, 50.0, 100.0])
 @pytest.mark.parametrize("pressure_scaling", ["viscous", "inertial"])
+@pytest.mark.parametrize("implementation", list(IMPLEMENTATIONS))
 def test_residual_operator_reproduces_manufactured_forcing(
-    reynolds, pressure_scaling
+    implementation, reynolds, pressure_scaling
 ):
     """SPEC test 6."""
     rng = np.random.default_rng(76543)
     points = rng.uniform([0.0, -1.0], [20.0, 1.0], size=(512, 2))
 
-    d = batched_field_derivatives(manufactured_field, jnp.asarray(points))
-    got_x, got_y, got_c = residuals.navier_stokes(d, reynolds, pressure_scaling)
+    derivatives, operator, _ = IMPLEMENTATIONS[implementation]
+    d = derivatives(manufactured_field, jnp.asarray(points))
+    got_x, got_y, got_c = operator(d, reynolds, pressure_scaling)
 
     want_x, want_y, want_c = expected_forcing(
         points[:, 0], points[:, 1], reynolds, pressure_scaling
@@ -107,7 +129,8 @@ def test_residual_operator_reproduces_manufactured_forcing(
 
 @pytest.mark.parametrize("reynolds", [1.0, 10.0, 100.0])
 @pytest.mark.parametrize("pressure_scaling", ["viscous", "inertial"])
-def test_individual_terms_match_hand_derivatives(reynolds, pressure_scaling):
+@pytest.mark.parametrize("implementation", list(IMPLEMENTATIONS))
+def test_individual_terms_match_hand_derivatives(implementation, reynolds, pressure_scaling):
     """Each term is tested on its own, not only the assembled residual.
 
     A sign error in one term that is cancelled by a sign error in another would
@@ -118,7 +141,8 @@ def test_individual_terms_match_hand_derivatives(reynolds, pressure_scaling):
     x, y = points[:, 0], points[:, 1]
     sx, cx, sy, cy = np.sin(x), np.cos(x), np.sin(y), np.cos(y)
 
-    d = batched_field_derivatives(manufactured_field, jnp.asarray(points))
+    derivatives, _, terms = IMPLEMENTATIONS[implementation]
+    d = derivatives(manufactured_field, jnp.asarray(points))
 
     np.testing.assert_allclose(np.asarray(d.u), A * sx * cy, atol=MMS_ATOL)
     np.testing.assert_allclose(np.asarray(d.v), -B * cx * sy, atol=MMS_ATOL)
@@ -131,27 +155,27 @@ def test_individual_terms_match_hand_derivatives(reynolds, pressure_scaling):
     np.testing.assert_allclose(np.asarray(d.p_y), C * cx * cy, atol=MMS_ATOL)
 
     np.testing.assert_allclose(
-        np.asarray(residuals.convective_x(d.u, d.v, d.u_x, d.u_y)),
+        np.asarray(terms.convective_x(d.u, d.v, d.u_x, d.u_y)),
         A**2 * sx * cx * cy**2 + A * B * sx * cx * sy**2,
         atol=MMS_ATOL,
     )
     np.testing.assert_allclose(
-        np.asarray(residuals.convective_y(d.u, d.v, d.v_x, d.v_y)),
+        np.asarray(terms.convective_y(d.u, d.v, d.v_x, d.v_y)),
         A * B * sx**2 * sy * cy + B**2 * cx**2 * sy * cy,
         atol=MMS_ATOL,
     )
     np.testing.assert_allclose(
-        np.asarray(residuals.laplacian(d.u_xx, d.u_yy)),
+        np.asarray(terms.laplacian(d.u_xx, d.u_yy)),
         -2.0 * A * sx * cy,
         atol=MMS_ATOL,
     )
     np.testing.assert_allclose(
-        np.asarray(residuals.laplacian(d.v_xx, d.v_yy)),
+        np.asarray(terms.laplacian(d.v_xx, d.v_yy)),
         2.0 * B * cx * sy,
         atol=MMS_ATOL,
     )
     np.testing.assert_allclose(
-        np.asarray(residuals.divergence(d.u_x, d.v_y)),
+        np.asarray(terms.divergence(d.u_x, d.v_y)),
         (A - B) * cx * cy,
         atol=MMS_ATOL,
     )
@@ -159,7 +183,8 @@ def test_individual_terms_match_hand_derivatives(reynolds, pressure_scaling):
 
 @pytest.mark.parametrize("reynolds", [1.0, 10.0, 100.0])
 @pytest.mark.parametrize("pressure_scaling", ["viscous", "inertial"])
-def test_analytic_poiseuille_has_zero_residual(reynolds, pressure_scaling):
+@pytest.mark.parametrize("implementation", list(IMPLEMENTATIONS))
+def test_analytic_poiseuille_has_zero_residual(implementation, reynolds, pressure_scaling):
     """The oracle must satisfy the operator exactly. Zero forcing, zero slack."""
     from src.physics.analytic import p_nd, pressure_gradient_nd
 
@@ -171,8 +196,9 @@ def test_analytic_poiseuille_has_zero_residual(reynolds, pressure_scaling):
 
     rng = np.random.default_rng(13579)
     points = jnp.asarray(rng.uniform([0.0, -1.0], [length, 1.0], size=(512, 2)))
-    d = batched_field_derivatives(field, points)
-    r_x, r_y, r_c = residuals.navier_stokes(d, reynolds, pressure_scaling)
+    derivatives, operator, _ = IMPLEMENTATIONS[implementation]
+    d = derivatives(field, points)
+    r_x, r_y, r_c = operator(d, reynolds, pressure_scaling)
 
     assert float(jnp.max(jnp.abs(r_x))) < 1e-14
     assert float(jnp.max(jnp.abs(r_y))) < 1e-14
