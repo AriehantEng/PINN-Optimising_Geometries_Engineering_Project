@@ -36,6 +36,8 @@ on:
       - "docs/bifurcation_re10-sensitivity.json"
       - "docs/falsifiability-matrix.md"
       - "docs/network3_re10_all_w16.md"
+      - "docs/re_study/tierA/diagnostics_local_slope.json"
+      - "docs/re_study/tierA/slope_shuffle*.json"
   pull_request:
   workflow_dispatch:
 

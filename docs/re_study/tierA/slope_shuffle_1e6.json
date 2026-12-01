@@ -1,0 +1,35 @@
+{
+ "rule": {
+  "ratio_band": [
+   0.8,
+   1.4
+  ],
+  "small_shift": 0.0005,
+  "small_difference": 0.0003
+ },
+ "slopes": "docs/re_study/tierA/diagnostics_local_slope.json",
+ "runs": 18,
+ "shuffles": 1000000,
+ "seed": 2026,
+ "observed": 16,
+ "disagree": [
+  "parametric_re0.1_3090_q0.2_corners_s21",
+  "parametric_re0.1_3090_q0.65_corners_s21"
+ ],
+ "shuffled_max": 10,
+ "shuffled_mean": 1.998718,
+ "shuffled_distribution": {
+  "0": 120155,
+  "1": 270183,
+  "2": 286273,
+  "3": 191739,
+  "4": 90213,
+  "5": 31154,
+  "6": 8205,
+  "7": 1751,
+  "8": 284,
+  "9": 39,
+  "10": 4
+ },
+ "shuffles_at_or_above_observed": 0
+}
