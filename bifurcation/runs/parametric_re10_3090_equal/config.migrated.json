@@ -1,0 +1,50 @@
+[
+  {
+    "migrated_by": "bifurcation/migrate.py",
+    "migrated_at": "2026-10-09T10:16:01.609336+00:00",
+    "why": "config keys became required after this run finished; values describe what the run actually computed, and no result changed",
+    "added": [
+      {
+        "key": "model.corner_modes",
+        "value": "none",
+        "reason": "before model.corner_modes existed the stream function had no corner modes"
+      }
+    ]
+  },
+  {
+    "migrated_by": "bifurcation/migrate.py",
+    "migrated_at": "2026-10-11T09:47:41.368936+00:00",
+    "why": "config keys became required after this run finished; values describe what the run actually computed, and no result changed",
+    "added": [
+      {
+        "key": "training.init_from",
+        "value": "random",
+        "reason": "before training.init_from existed every parametric run started from a random network"
+      }
+    ]
+  },
+  {
+    "migrated_by": "bifurcation/migrate.py",
+    "migrated_at": "2026-10-16T13:05:13.918761+00:00",
+    "why": "config keys became required after this run finished; values describe what the run actually computed, and no result changed",
+    "added": [
+      {
+        "key": "evaluation.continuation",
+        "value": [],
+        "reason": "before evaluation.continuation existed the reference was always solved by one Newton solve from Stokes, at Re_h = 10"
+      }
+    ]
+  },
+  {
+    "migrated_by": "bifurcation/migrate.py",
+    "migrated_at": "2026-10-23T07:10:27.650945+00:00",
+    "why": "config keys became required after this run finished; values describe what the run actually computed, and no result changed",
+    "added": [
+      {
+        "key": "sampling.density",
+        "value": "uniform",
+        "reason": "before sampling.density existed the interior points were uniform in area"
+      }
+    ]
+  }
+]
