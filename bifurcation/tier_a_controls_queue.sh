@@ -30,8 +30,9 @@ pinn_step() {      # config tag
         if python -m bifurcation.parametric --config "$config" $resume >> "$LOGS/$tag.log" 2>&1; then
             echo "$(stamp) done $tag"
         else
+            local status=$?    # before mkdir, which resets $?
             mkdir -p "$run"
-            { echo "exit $? at $(stamp)"; tail -40 "$LOGS/$tag.log"; } > "$run/FAILED"
+            { echo "exit $status at $(stamp)"; tail -40 "$LOGS/$tag.log"; } > "$run/FAILED"
             echo "$(stamp) FAILED $tag"
         fi
     fi
